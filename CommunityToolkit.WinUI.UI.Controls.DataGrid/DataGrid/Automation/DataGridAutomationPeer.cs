@@ -916,54 +916,54 @@ namespace CommunityToolkit.WinUI.UI.Automation.Peers
 
         internal void RaiseAutomationSelectionEvents(SelectionChangedEventArgs e)
         {
+            bool raisedForAllItems = true;
+
             // If the result of an AddToSelection or RemoveFromSelection is a single selected item,
             // then all we raise is the ElementSelectedEvent for single item
             if (AutomationPeer.ListenerExists(AutomationEvents.SelectionItemPatternOnElementSelected) &&
                 this.OwningDataGrid.SelectedItems.Count == 1)
             {
-                if (this.OwningDataGrid.SelectedItem != null && _itemPeers.ContainsKey(this.OwningDataGrid.SelectedItem))
-                {
-                    DataGridItemAutomationPeer peer = _itemPeers[this.OwningDataGrid.SelectedItem];
-#if DEBUG_AUTOMATION
-                    Debug.WriteLine("DataGridItemAutomationPeer.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementSelected)");
-#endif
-                    peer.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementSelected);
-                }
+                raisedForAllItems = RaiseItemSelectionEvent(this.OwningDataGrid.SelectedItem, AutomationEvents.SelectionItemPatternOnElementSelected);
             }
             else
             {
-                int i;
-
-                if (AutomationPeer.ListenerExists(AutomationEvents.SelectionItemPatternOnElementAddedToSelection))
+                foreach (object item in e.AddedItems)
                 {
-                    for (i = 0; i < e.AddedItems.Count; i++)
-                    {
-                        if (e.AddedItems[i] != null && _itemPeers.ContainsKey(e.AddedItems[i]))
-                        {
-                            DataGridItemAutomationPeer peer = _itemPeers[e.AddedItems[i]];
-#if DEBUG_AUTOMATION
-                            Debug.WriteLine("DataGridItemAutomationPeer.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementAddedToSelection)");
-#endif
-                            peer.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementAddedToSelection);
-                        }
-                    }
+                    raisedForAllItems &= RaiseItemSelectionEvent(item, AutomationEvents.SelectionItemPatternOnElementAddedToSelection);
                 }
 
-                if (AutomationPeer.ListenerExists(AutomationEvents.SelectionItemPatternOnElementRemovedFromSelection))
+                foreach (object item in e.RemovedItems)
                 {
-                    for (i = 0; i < e.RemovedItems.Count; i++)
-                    {
-                        if (e.RemovedItems[i] != null && _itemPeers.ContainsKey(e.RemovedItems[i]))
-                        {
-                            DataGridItemAutomationPeer peer = _itemPeers[e.RemovedItems[i]];
-#if DEBUG_AUTOMATION
-                            Debug.WriteLine("DataGridItemAutomationPeer.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementRemovedFromSelection)");
-#endif
-                            peer.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementRemovedFromSelection);
-                        }
-                    }
+                    raisedForAllItems &= RaiseItemSelectionEvent(item, AutomationEvents.SelectionItemPatternOnElementRemovedFromSelection);
                 }
             }
+
+            // An item has a peer only once a client has asked for it, so report the changes the item events miss on the grid.
+            if (!raisedForAllItems && AutomationPeer.ListenerExists(AutomationEvents.SelectionPatternOnInvalidated))
+            {
+#if DEBUG_AUTOMATION
+                Debug.WriteLine("DataGridAutomationPeer.RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated)");
+#endif
+                this.RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated);
+            }
+        }
+
+        /// <summary>
+        /// Raises a selection event on the peer of an item, if it has one and the event has a listener.
+        /// </summary>
+        /// <returns>True if the event was raised.</returns>
+        private bool RaiseItemSelectionEvent(object item, AutomationEvents eventId)
+        {
+            if (item == null || !AutomationPeer.ListenerExists(eventId) || !_itemPeers.TryGetValue(item, out DataGridItemAutomationPeer peer))
+            {
+                return false;
+            }
+
+#if DEBUG_AUTOMATION
+            Debug.WriteLine("DataGridItemAutomationPeer.RaiseAutomationEvent(AutomationEvents." + eventId + ")");
+#endif
+            peer.RaiseAutomationEvent(eventId);
+            return true;
         }
 
         internal void UpdateRowGroupHeaderPeerEventsSource(DataGridRowGroupHeader header)
