@@ -4,8 +4,10 @@ using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.WinUI.UI;
+using CommunityToolkit.WinUI.UI.Automation.Peers;
 using CommunityToolkit.WinUI.UI.Controls;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -54,6 +56,71 @@ namespace CommunityToolkit.WinUI.RuntimeTests.Tests
             var lastRow = grid.FindDescendants().OfType<DataGridRow>().Where(r => r.ActualHeight > 0).OrderByDescending(r => RowBottom(grid, r)).First();
             var gap = grid.ActualHeight - RowBottom(grid, lastRow);
             Assert.IsTrue(gap < lastRow.ActualHeight, $"A blank band of {gap}px is left under the last row");
+        }
+
+        // An item only has an automation peer once a client asked for it (Uno's WebAssembly accessibility layer never
+        // does), so its selection events used to be dropped and nothing reported the change.
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task When_Selection_Changes_Then_Automation_Clients_Are_Notified(bool itemsHavePeers)
+        {
+            var grid = await LoadGrid();
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(grid);
+            if (itemsHavePeers)
+            {
+                // The items are the children of the rows presenter.
+                foreach (var child in peer.GetChildren())
+                {
+                    child.GetChildren();
+                }
+            }
+
+            // Uno only raises automation events to its internal listener.
+            var listenerProperty = typeof(AutomationPeer).GetProperty("TestAutomationPeerListener", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(listenerProperty);
+            var listener = DispatchProxy.Create(listenerProperty.PropertyType, typeof(AutomationListener));
+            var events = ((AutomationListener)listener).Events;
+            var previous = listenerProperty.GetValue(null);
+            listenerProperty.SetValue(null, listener);
+            try
+            {
+                grid.SelectedIndex = 1;
+                AssertNotified(AutomationEvents.SelectionItemPatternOnElementSelected);
+
+                // The current cell doesn't change here, so no cell event covers for a missing selection event.
+                grid.SelectedItems.Add(grid.ItemsSource.Cast<object>().ElementAt(2));
+                AssertNotified(AutomationEvents.SelectionItemPatternOnElementAddedToSelection);
+
+                grid.SelectedItems.Clear();
+                AssertNotified(AutomationEvents.SelectionItemPatternOnElementRemovedFromSelection);
+            }
+            finally
+            {
+                listenerProperty.SetValue(null, previous);
+            }
+
+            void AssertNotified(AutomationEvents itemEvent)
+            {
+                Assert.AreEqual(itemsHavePeers, events.Any(e => e.Peer is DataGridItemAutomationPeer && e.Id == itemEvent), $"{itemEvent} on the item");
+                Assert.AreEqual(!itemsHavePeers, events.Any(e => ReferenceEquals(e.Peer, peer) && e.Id == AutomationEvents.SelectionPatternOnInvalidated), $"Invalidated on the grid instead of {itemEvent}");
+                events.Clear();
+            }
+        }
+
+        public class AutomationListener : DispatchProxy
+        {
+            public List<(object? Peer, AutomationEvents Id)> Events { get; } = new();
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            {
+                if (targetMethod?.Name == "OnAutomationEvent")
+                {
+                    Events.Add((args![0], (AutomationEvents)args[1]!));
+                }
+
+                return targetMethod?.ReturnType == typeof(bool) ? true : null;
+            }
         }
 
         private static int VisibleRows(DataGrid grid)
